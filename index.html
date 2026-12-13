@@ -18,7 +18,14 @@
   #stage { position:relative; flex:1; overflow:hidden; background:#000; }
   video, #snapCanvas { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
   #snapCanvas { z-index:2; opacity:0; transition:opacity .12s; pointer-events:none; }
-  #grainOverlay { position:absolute; inset:0; z-index:3; pointer-events:none; mix-blend-mode:overlay; opacity:0; background-repeat:repeat; }
+  #grainOverlay { position:absolute; inset:-64px; z-index:3; pointer-events:none; mix-blend-mode:overlay; opacity:0; background-repeat:repeat; animation:grainJitter 0.45s steps(4) infinite; }
+  @keyframes grainJitter {
+    0%   { transform:translate(0,0); }
+    25%  { transform:translate(-28px,14px); }
+    50%  { transform:translate(18px,-24px); }
+    75%  { transform:translate(-12px,-18px); }
+    100% { transform:translate(22px,20px); }
+  }
   #vignetteOverlay { position:absolute; inset:0; z-index:3; pointer-events:none; opacity:0; background:radial-gradient(ellipse at center, transparent 55%, rgba(0,0,0,.55) 100%); }
   #flash { position:absolute; inset:0; background:#fff; opacity:0; z-index:5; pointer-events:none; }
   #datestamp { position:absolute; right:14px; bottom:14px; z-index:4; color:#ff9d2e; font-family:"Courier New",monospace; font-weight:bold; font-size:15px; text-shadow:0 0 4px rgba(255,120,0,.8); opacity:0; pointer-events:none; letter-spacing:1px; }
@@ -197,14 +204,23 @@ let selected = new Set();
 let saveIdx = 0;
 
 /* ---------------- GRAIN TEXTURE (generated once, tiled) ---------------- */
+/* chunky film grain: fine noise rendered small, then scaled up 3x without
+   smoothing so it clumps like real film grain instead of digital noise */
 function makeGrainTile(){
-  const c = document.createElement('canvas'); c.width = c.height = 256;
-  const x = c.getContext('2d'); const d = x.createImageData(256,256);
+  const small = document.createElement('canvas'); small.width = small.height = 128;
+  const sx = small.getContext('2d'); const d = sx.createImageData(128,128);
   for (let i=0;i<d.data.length;i+=4){
-    const v = 118 + Math.random()*20|0;
-    d.data[i]=d.data[i+1]=d.data[i+2]=v; d.data[i+3]=42;
+    const v = 96 + Math.random()*64|0;
+    d.data[i]   = v;
+    d.data[i+1] = v + (Math.random()*14-7|0);   // slight color variance like color film
+    d.data[i+2] = v + (Math.random()*14-7|0);
+    d.data[i+3] = 58;
   }
-  x.putImageData(d,0,0);
+  sx.putImageData(d,0,0);
+  const c = document.createElement('canvas'); c.width = c.height = 384;
+  const x = c.getContext('2d');
+  x.imageSmoothingEnabled = false;
+  x.drawImage(small, 0, 0, 384, 384);
   return c; // keep the canvas — usable directly as a pattern source and as dataURL
 }
 const grainTileCanvas = makeGrainTile();
@@ -226,7 +242,7 @@ function applyFilter(f, chip){
   chip.classList.add('active');
   chip.scrollIntoView({behavior:'smooth', inline:'center', block:'nearest'});
   video.style.filter = f.css==='none' ? 'none' : f.css;
-  grainOverlay.style.opacity = f.grain ? f.grain*0.55 : 0;
+  grainOverlay.style.opacity = f.grain ? Math.min(0.75, f.grain*0.85) : 0;
   vignetteOverlay.style.opacity = f.vignette || 0;
   datestampEl.style.opacity = (f.datestamp || dateOn) ? 1 : 0;
   filterNameEl.textContent = f.name;
@@ -272,7 +288,7 @@ document.getElementById('startBtn').onclick = async ()=>{
 };
 
 /* ---------------- capture pipeline ---------------- */
-function applyPixel(imgData, p){
+function applyPixel(imgData, p, grainStrength){
   const d = imgData.data;
   const warm = p.warm||0, cool = p.cool||0, green = p.green||0;
   const gamma = p.gamma||1, sat = p.sat||1, fade = p.fade||0, crush = p.crush||0;
@@ -311,6 +327,14 @@ function applyPixel(imgData, p){
     g = g*255 + lift[1] + green;
     b = b*255 + lift[2] - warm + cool;
 
+    /* film grain baked into pixels — heavier in shadows/midtones, like real film */
+    if (grainStrength){
+      const lum = (r + g + b) / 765;               // 0..1 brightness
+      const shadowBoost = 1 - lum;                  // grain shows most in dark areas
+      const n = (Math.random() - 0.5) * grainStrength * 130 * (0.35 + 0.65 * shadowBoost);
+      r += n; g += n; b += n * 0.92;                // slightly warm-biased grain
+    }
+
     d[i]   = r<0?0:r>255?255:r;
     d[i+1] = g<0?0:g>255?255:g;
     d[i+2] = b<0?0:b>255?255:b;
@@ -320,7 +344,7 @@ function applyPixel(imgData, p){
 function addGrainAndVignette(ctx, w, h, f){
   if (f.grain){
     ctx.save();
-    ctx.globalAlpha = f.grain * 0.5;
+    ctx.globalAlpha = f.grain * 0.22; // lighter — per-pixel grain is already baked in
     ctx.globalCompositeOperation = 'overlay';
     const pat = ctx.createPattern(grainTileCanvas, 'repeat');
     ctx.fillStyle = pat; ctx.fillRect(0,0,w,h);
@@ -371,7 +395,7 @@ document.getElementById('shutter').onclick = ()=>{
   // pixel pipeline, then overlays
   if (current.pixel){
     const id = ctx.getImageData(0,0,w,h);
-    applyPixel(id, current.pixel);
+    applyPixel(id, current.pixel, current.grain);
     ctx.putImageData(id, 0, 0);
   }
   addGrainAndVignette(ctx, w, h, current);
