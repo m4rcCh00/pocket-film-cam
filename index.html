@@ -36,8 +36,14 @@
   .pill { background:rgba(0,0,0,.45); border-radius:20px; padding:7px 13px; font-size:13px; font-weight:600; backdrop-filter:blur(8px); border:1px solid rgba(255,255,255,.15); cursor:pointer; user-select:none; }
 
   /* filter rail */
-  #rail { display:flex; gap:10px; overflow-x:auto; padding:10px 12px 6px; background:#0a0a0a; scrollbar-width:none; -webkit-overflow-scrolling:touch; }
+  #railWrap { position:relative; background:#0a0a0a; }
+  #rail { display:flex; gap:10px; overflow-x:auto; padding:10px 12px 6px; scrollbar-width:none; -webkit-overflow-scrolling:touch; }
   #rail::-webkit-scrollbar{ display:none; }
+  #railFade { position:absolute; right:0; top:0; bottom:6px; width:56px; pointer-events:none;
+    background:linear-gradient(to right, rgba(10,10,10,0), rgba(10,10,10,.95) 55%);
+    display:flex; align-items:center; justify-content:flex-end; padding-right:10px;
+    color:#ffd84d; font-size:22px; font-weight:800; animation:nudge 1.6s ease-in-out infinite; }
+  @keyframes nudge { 0%,100%{ transform:translateX(0); } 50%{ transform:translateX(-5px); } }
   .chip { flex:0 0 auto; text-align:center; cursor:pointer; user-select:none; }
   .chip .swatch { width:56px; height:56px; border-radius:12px; border:2px solid transparent; background-size:cover; }
   .chip.active .swatch { border-color:#ffd84d; box-shadow:0 0 10px rgba(255,216,77,.6); }
@@ -89,7 +95,10 @@
       <div class="pill" id="stampToggle">DATE OFF</div>
     </div>
   </div>
-  <div id="rail"></div>
+  <div id="railWrap">
+    <div id="rail"></div>
+    <div id="railFade">&#8250;</div>
+  </div>
   <div id="bar">
     <div id="galleryBtn"><div class="count" id="gCount" style="display:none">0</div></div>
     <button id="shutter"><div class="inner"></div></button>
@@ -298,6 +307,12 @@ function stopGhost(){
 }
 
 /* ---------------- UI: filter rail ---------------- */
+const railFade = document.getElementById('railFade');
+rail.addEventListener('scroll', ()=>{
+  // hide the "more" arrow once the user reaches (or nearly reaches) the end
+  railFade.style.display = (rail.scrollLeft + rail.clientWidth >= rail.scrollWidth - 24) ? 'none' : 'flex';
+}, {passive:true});
+
 FILTERS.forEach(f=>{
   const chip = document.createElement('div');
   chip.className = 'chip' + (f.id==='none'?' active':'');
