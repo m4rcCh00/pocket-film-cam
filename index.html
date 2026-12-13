@@ -34,6 +34,9 @@
   /* top bar */
   #topbar { position:absolute; top:0; left:0; right:0; z-index:6; display:flex; justify-content:space-between; padding:calc(env(safe-area-inset-top,0px) + 10px) 14px 10px; }
   .pill { background:rgba(0,0,0,.45); border-radius:20px; padding:7px 13px; font-size:13px; font-weight:600; backdrop-filter:blur(8px); border:1px solid rgba(255,255,255,.15); cursor:pointer; user-select:none; }
+  #offlineBadge { position:absolute; top:calc(env(safe-area-inset-top,0px) + 52px); left:14px; z-index:6; display:none;
+    background:rgba(20,60,30,.75); border:1px solid #3ddc74; color:#3ddc74; border-radius:20px;
+    padding:5px 11px; font-size:11px; font-weight:700; letter-spacing:.5px; backdrop-filter:blur(8px); }
 
   /* filter rail */
   #railWrap { position:relative; background:#0a0a0a; }
@@ -94,6 +97,7 @@
       <div class="pill" id="filterName">No Filter</div>
       <div class="pill" id="stampToggle">DATE OFF</div>
     </div>
+    <div id="offlineBadge">● OFFLINE READY</div>
   </div>
   <div id="railWrap">
     <div id="rail"></div>
@@ -583,10 +587,33 @@ document.addEventListener('visibilitychange', ()=>{
   }
 });
 
-/* offline: register service worker */
+/* offline: register service worker, then confirm the whole app is actually cached */
+async function checkOfflineReady(){
+  try{
+    const keys = await caches.keys();
+    const key = keys.find(k=>k.startsWith('pocket-film-cam'));
+    if (!key) return;
+    const cache = await caches.open(key);
+    const hits = await Promise.all(['./','./index.html','./manifest.json','./sw.js']
+      .map(u=>cache.match(u)));
+    if (hits.every(Boolean) && navigator.serviceWorker.controller){
+      document.getElementById('offlineBadge').style.display = 'block';
+    }
+  }catch(e){ /* badges are nice-to-have */ }
+}
 if ('serviceWorker' in navigator){
   window.addEventListener('load', ()=>{
-    navigator.serviceWorker.register('sw.js').catch(e=>console.warn('SW failed:', e));
+    navigator.serviceWorker.register('sw.js')
+      .then(reg=>{
+        // SW updated? re-check once the new one takes over
+        navigator.serviceWorker.addEventListener('controllerchange', ()=>setTimeout(checkOfflineReady, 800));
+        if (reg.active) setTimeout(checkOfflineReady, 1200); // give precache a moment to finish
+        else reg.addEventListener('updatefound', ()=>{
+          const sw = reg.installing;
+          sw && sw.addEventListener('statechange', ()=>{ if (sw.state==='activated') setTimeout(checkOfflineReady, 800); });
+        });
+      })
+      .catch(e=>console.warn('SW failed:', e));
   });
 }
 </script>
